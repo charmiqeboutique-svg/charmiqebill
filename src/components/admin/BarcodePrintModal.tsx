@@ -36,10 +36,16 @@ export const BarcodePrintModal: React.FC<BarcodePrintModalProps> = ({
     .replace(/\s*-\s*$/, '')
     .trim();
 
-  const displayLabel = (product.name || '')
-    .replace(/₹/g, '')
-    .trim()
-    .toUpperCase();
+  const priceNumber = String(product.sellingPrice);
+  const priceFormatted = product.sellingPrice.toLocaleString('en-IN');
+  const hasPrice =
+    rawName.includes(priceNumber) || rawName.includes(priceFormatted);
+
+  const labelText = hasPrice
+    ? rawName
+    : `${rawName} - ${product.sellingPrice}`;
+
+  const displayLabel = labelText.toUpperCase();
 
   // Direct printing
   const handlePrint = async () => {
