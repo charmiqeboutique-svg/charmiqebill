@@ -50,6 +50,16 @@ interface AdminDashboardProps {
   onSwitchStaff: (userId: string) => Promise<void>;
 }
 
+const DEFAULT_CATEGORIES = [
+  'Fancy Sarees',
+  'Party Wear Sarees',
+  'Designer Fancy Sarees',
+  'Cotton Sarees',
+  'Linen Sarees',
+  'Handloom Sarees',
+  'Khadi Sarees',
+];
+
 type AdminTab =
   | 'dashboard'
   | 'products'
@@ -106,6 +116,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [categories, setCategories] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('charmiqe_categories');
+      const parsed = saved ? JSON.parse(saved) : null;
+      if (Array.isArray(parsed) && parsed.every((c) => typeof c === 'string')) return parsed;
+    } catch {
+      // ignore malformed saved data
+    }
+    return DEFAULT_CATEGORIES;
+  });
+  const [isAddingCategory, setIsAddingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
 
   // Inventory Adjustment Modal / State
   const [adjustProductId, setAdjustProductId] = useState('');
@@ -126,7 +148,58 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const invoiceTotalPages = Math.max(1, Math.ceil(invoices.length / INVOICE_PAGE_SIZE));
   const currentInvoicePage = Math.min(invoicePage, invoiceTotalPages);
 
-  const categories = ['ALL', 'Fancy Sarees', 'Party Wear Sarees', 'Designer Fancy Sarees', 'Cotton Sarees', 'Linen Sarees', 'Handloom Sarees', 'Khadi Sarees'];
+  // Keep the category list in sync with categories already used by products.
+  useEffect(() => {
+    setCategories((prev) => {
+      const merged = [...prev];
+      products.forEach((p) => {
+        if (p.category && !merged.some((c) => c.toLowerCase() === p.category.toLowerCase())) {
+          merged.push(p.category);
+        }
+      });
+      return merged.length === prev.length ? prev : merged;
+    });
+  }, [products]);
+
+  // Persist the category list so added / removed categories survive a refresh.
+  useEffect(() => {
+    try {
+      localStorage.setItem('charmiqe_categories', JSON.stringify(categories));
+    } catch {
+      // storage may be unavailable (private mode)
+    }
+  }, [categories]);
+
+  // Add a brand-new category from the product form.
+  const handleAddCategory = () => {
+    const name = newCategoryName.trim();
+    if (!name) return;
+    const existing = categories.find((c) => c.toLowerCase() === name.toLowerCase());
+    const categoryName = existing ?? name;
+    if (!existing) setCategories((prev) => [...prev, categoryName]);
+    setFormData((prev) => ({ ...prev, category: categoryName }));
+    setIsAddingCategory(false);
+    setNewCategoryName('');
+  };
+
+  // Remove a category from the product form (blocked while products still use it).
+  const handleRemoveCategory = (category: string) => {
+    if (!category) return;
+    const inUse = products.some((p) => p.category.toLowerCase() === category.toLowerCase());
+    if (inUse) {
+      setFormError(`"${category}" is used by existing products. Move those products to another category first.`);
+      return;
+    }
+    setFormError('');
+    setIsAddingCategory(false);
+    setNewCategoryName('');
+    const remaining = categories.filter((c) => c.toLowerCase() !== category.toLowerCase());
+    setCategories(remaining);
+    setFormData((prev) => ({
+      ...prev,
+      category: prev.category?.toLowerCase() === category.toLowerCase() ? remaining[0] ?? '' : prev.category,
+    }));
+  };
 
   // Auto-generate unique barcode
   const handleAutoGenerateBarcode = async () => {
@@ -601,7 +674,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onChange={(e) => setCategoryFilter(e.target.value)}
                     className="text-xs bg-[#FAF8F5] border border-[#DDD3C9] rounded-xl px-3 py-1.5 font-medium text-slate-700"
                   >
-                    {categories.map((c) => (
+                    {['ALL', ...categories].map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
@@ -751,20 +824,80 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Category *
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Category *
+                      </label>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsAddingCategory(true);
+                            setNewCategoryName('');
+                          }}
+                          className="text-[10px] font-semibold text-[#6D283E] hover:underline cursor-pointer"
+                        >
+                          ＋ New
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCategory(formData.category || '')}
+                          className="text-[10px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          － Remove
+                        </button>
+                      </div>
+                    </div>
                     <select
-                      value={formData.category || 'Fancy Sarees'}
+                      value={formData.category || categories[0] || ''}
                       onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                       className="w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#DDD3C9] rounded-xl focus:bg-white"
                     >
-                      {categories.filter((c) => c !== 'ALL').map((c) => (
+                      {categories.map((c) => (
                         <option key={c} value={c}>
                           {c}
                         </option>
                       ))}
                     </select>
+                    {isAddingCategory && (
+                      <div className="mt-2 flex items-center gap-2">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={newCategoryName}
+                          onChange={(e) => setNewCategoryName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddCategory();
+                            }
+                            if (e.key === 'Escape') {
+                              setIsAddingCategory(false);
+                              setNewCategoryName('');
+                            }
+                          }}
+                          placeholder="New category name"
+                          className="flex-1 px-3 py-2 text-xs bg-white border border-[#DDD3C9] rounded-xl focus:ring-1 focus:ring-[#4A1525]"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddCategory}
+                          className="px-3 py-2 text-xs font-semibold bg-[#4A1525] hover:bg-[#3B0F1E] text-white rounded-xl cursor-pointer"
+                        >
+                          Add
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsAddingCategory(false);
+                            setNewCategoryName('');
+                          }}
+                          className="px-3 py-2 text-xs font-semibold bg-[#FAF7F4] hover:bg-[#EAE2D8] text-slate-700 rounded-xl border border-[#DDD3C9] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
